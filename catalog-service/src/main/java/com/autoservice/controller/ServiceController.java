@@ -29,6 +29,7 @@ public class ServiceController {
     }
 
     @PostMapping
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ServiceResponse> create(@Valid @RequestBody ServiceRequest request) {
         ServiceResponse created = service.create(request);
         return ResponseEntity.created(URI.create("/api/services/" + created.id())).body(created);

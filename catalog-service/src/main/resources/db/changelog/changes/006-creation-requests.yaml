@@ -1,0 +1,13 @@
+databaseChangeLog:
+  - changeSet:
+      id: 006-creation-requests
+      author: autoservice
+      changes:
+        - sql:
+            sql: |
+              CREATE TABLE creation_requests (
+                user_id VARCHAR(255) NOT NULL,
+                request_key VARCHAR(200) NOT NULL,
+                response_body TEXT,
+                PRIMARY KEY (user_id, request_key)
+              );

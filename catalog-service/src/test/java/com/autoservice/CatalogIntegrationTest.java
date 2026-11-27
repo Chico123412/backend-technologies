@@ -348,4 +348,46 @@ class CatalogIntegrationTest {
                 .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(300))
                 .claim("realm_access", Map.of("roles", List.of(role))).build();
     }
+
+    @Test
+    void idempotencyReplaysStatusLocationAndBodyWithoutSecondCreation() throws Exception {
+        String key = java.util.UUID.randomUUID().toString();
+        var first = mvc.perform(post("/api/services").with(jwt().jwt(j -> j.subject("admin-one"))
+                .authorities(new SimpleGrantedAuthority("ROLE_ADMIN")))
+                .header("Idempotency-Key", key).contentType("application/json").content(BODY))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        var second = mvc.perform(post("/api/services").with(jwt().jwt(j -> j.subject("admin-one"))
+                .authorities(new SimpleGrantedAuthority("ROLE_ADMIN")))
+                .header("Idempotency-Key", key).contentType("application/json").content(BODY))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        assertThat(second.getContentAsString()).isEqualTo(first.getContentAsString());
+        assertThat(second.getHeader("Location")).isEqualTo(first.getHeader("Location"));
+        assertThat(repository.count()).isEqualTo(1);
+    }
+
+    @Test
+    void sameKeyForDifferentUsersCreatesTwoObjectsAndMissingKeyWorksNormally() throws Exception {
+        String key = java.util.UUID.randomUUID().toString();
+        for (String user : List.of("admin-one", "admin-two")) {
+            mvc.perform(post("/api/services").with(jwt().jwt(j -> j.subject(user))
+                    .authorities(new SimpleGrantedAuthority("ROLE_ADMIN")))
+                    .header("Idempotency-Key", key).contentType("application/json").content(BODY))
+                    .andExpect(status().isCreated());
+        }
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post("/api/services").with(jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN")))
+                    .contentType("application/json").content(BODY)).andExpect(status().isCreated());
+        }
+        assertThat(repository.count()).isEqualTo(4);
+    }
+
+    @Test
+    void invalidIdempotencyKeyReturns400AndUnauthorizedUserCannotReplay() throws Exception {
+        mvc.perform(post("/api/services").with(jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN")))
+                .header("Idempotency-Key", " ").contentType("application/json").content(BODY))
+                .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/services").header("Idempotency-Key", "any")
+                .contentType("application/json").content(BODY)).andExpect(status().isUnauthorized());
+        assertThat(repository.count()).isZero();
+    }
 }

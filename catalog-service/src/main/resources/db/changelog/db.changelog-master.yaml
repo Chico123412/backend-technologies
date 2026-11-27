@@ -5,3 +5,6 @@ databaseChangeLog:
   - include:
       file: changes/004-catalog-event-outbox.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changes/006-creation-requests.yaml
+      relativeToChangelogFile: true
