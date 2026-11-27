@@ -77,10 +77,11 @@ class HttpCatalogAdapterTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {400, 401, 403, 500, 502, 503})
+    @ValueSource(ints = {400, 401, 403, 408, 429, 500, 502, 503, 504})
     void otherErrorsBecomeUnavailable(int code) {
         status = code;
-        assertThatThrownBy(() -> adapter.price(7)).isInstanceOf(CatalogUnavailable.class);
+        assertThatThrownBy(() -> adapter.price(7)).isInstanceOf(CatalogUnavailable.class)
+                .hasFieldOrPropertyWithValue("temporary", code == 408 || code == 429 || code == 502 || code == 503 || code == 504);
     }
 
     @Test

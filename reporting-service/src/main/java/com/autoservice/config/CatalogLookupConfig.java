@@ -24,6 +24,12 @@ public class CatalogLookupConfig {
     }
 
     @Bean
+    @org.springframework.context.annotation.Primary
+    ResilientCatalogLookup resilientCatalogLookup(CatalogLookupAdapter client) {
+        return new ResilientCatalogLookup(client);
+    }
+
+    @Bean
     CatalogLookupAdapter catalogLookup(CatalogLookupSettings settings, ObjectProvider<ManagedChannel> channel) {
         if (settings.transport() == CatalogLookupSettings.Transport.GRPC) {
             return new GrpcCatalogAdapter(CatalogRpcGrpc.newBlockingStub(channel.getObject()), settings.deadlineMs());

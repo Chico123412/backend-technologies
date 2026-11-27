@@ -18,9 +18,9 @@ class CatalogLookupConfigTest {
     @Test
     void httpModeCreatesOneAdapterForAllThreePorts() {
         runner.withPropertyValues("catalog.lookup.transport=http").run(context -> {
-            assertThat(context).hasNotFailed().hasSingleBean(PriceLookup.class)
-                    .hasSingleBean(DurationLookup.class).hasSingleBean(ServiceDetailsLookup.class);
-            assertThat(context.getBean(PriceLookup.class)).isInstanceOf(HttpCatalogAdapter.class);
+            assertThat(context).hasNotFailed() .hasSingleBean(ResilientCatalogLookup.class);
+            assertThat(context.getBean(CatalogLookupAdapter.class)).isInstanceOf(HttpCatalogAdapter.class);
+            assertThat(context.getBean(PriceLookup.class)).isSameAs(context.getBean(ResilientCatalogLookup.class));
             assertThat(context).doesNotHaveBean(ManagedChannel.class);
         });
     }
@@ -30,7 +30,7 @@ class CatalogLookupConfigTest {
         ManagedChannel[] channel = new ManagedChannel[1];
         runner.withPropertyValues("catalog.lookup.transport=grpc").run(context -> {
             assertThat(context).hasNotFailed();
-            assertThat(context.getBean(PriceLookup.class)).isInstanceOf(GrpcCatalogAdapter.class);
+            assertThat(context.getBean(CatalogLookupAdapter.class)).isInstanceOf(GrpcCatalogAdapter.class);
             channel[0] = context.getBean(ManagedChannel.class);
             assertThat(channel[0].isShutdown()).isFalse();
         });

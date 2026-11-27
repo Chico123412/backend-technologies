@@ -42,3 +42,22 @@ catalog:
     connect-timeout-ms: ${CATALOG_CONNECT_TIMEOUT_MS:1000}
     read-timeout-ms: ${CATALOG_READ_TIMEOUT_MS:1500}
     deadline-ms: ${CATALOG_DEADLINE_MS:1500}
+
+resilience4j:
+  retry:
+    instances:
+      catalog:
+        max-attempts: ${CATALOG_RETRY_ATTEMPTS:3}
+        wait-duration: ${CATALOG_RETRY_WAIT:200ms}
+        retry-exception-predicate: com.autoservice.catalog.TemporaryCatalogFailure
+  circuitbreaker:
+    instances:
+      catalog:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: ${CATALOG_CIRCUIT_WINDOW:10}
+        minimum-number-of-calls: ${CATALOG_CIRCUIT_MIN_CALLS:5}
+        failure-rate-threshold: ${CATALOG_CIRCUIT_THRESHOLD:50}
+        wait-duration-in-open-state: ${CATALOG_CIRCUIT_WAIT:10s}
+        permitted-number-of-calls-in-half-open-state: ${CATALOG_CIRCUIT_PROBES:2}
+        ignore-exceptions:
+          - com.autoservice.catalog.CatalogItemNotFound

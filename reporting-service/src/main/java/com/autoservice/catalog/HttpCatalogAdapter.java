@@ -22,9 +22,11 @@ public class HttpCatalogAdapter extends CatalogLookupAdapter {
             if (error.getStatusCode().value() == 404) {
                 throw new CatalogItemNotFound(id);
             }
-            throw new CatalogUnavailable(error);
+            int status = error.getStatusCode().value();
+            throw new CatalogUnavailable(error, status == 408 || status == 429 || status == 502
+                    || status == 503 || status == 504);
         } catch (RestClientException error) {
-            throw new CatalogUnavailable(error);
+            throw new CatalogUnavailable(error, error instanceof org.springframework.web.client.ResourceAccessException);
         }
     }
 }

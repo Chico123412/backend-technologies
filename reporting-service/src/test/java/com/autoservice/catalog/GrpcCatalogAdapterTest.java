@@ -78,10 +78,12 @@ class GrpcCatalogAdapterTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = Status.Code.class, names = {"UNAVAILABLE", "INTERNAL", "DEADLINE_EXCEEDED", "PERMISSION_DENIED"})
+    @EnumSource(value = Status.Code.class, names = {"UNAVAILABLE", "INTERNAL", "DEADLINE_EXCEEDED", "PERMISSION_DENIED", "RESOURCE_EXHAUSTED"})
     void allOtherStatusesBecomeUnavailable(Status.Code code) {
         failure = code;
-        assertThatThrownBy(() -> adapter.price(7)).isInstanceOf(CatalogUnavailable.class);
+        assertThatThrownBy(() -> adapter.price(7)).isInstanceOf(CatalogUnavailable.class)
+                .hasFieldOrPropertyWithValue("temporary", code == Status.Code.UNAVAILABLE
+                        || code == Status.Code.DEADLINE_EXCEEDED || code == Status.Code.RESOURCE_EXHAUSTED);
     }
 
     @Test
