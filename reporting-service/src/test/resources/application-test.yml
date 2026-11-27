@@ -12,3 +12,6 @@ spring:
     auto-startup: false
     properties:
       org.quartz.jobStore.driverDelegateClass: org.quartz.impl.jdbcjobstore.StdJDBCDelegate
+
+maintenance:
+  cron: "-"

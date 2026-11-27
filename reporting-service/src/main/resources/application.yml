@@ -61,3 +61,9 @@ resilience4j:
         permitted-number-of-calls-in-half-open-state: ${CATALOG_CIRCUIT_PROBES:2}
         ignore-exceptions:
           - com.autoservice.catalog.CatalogItemNotFound
+
+maintenance:
+  cron: ${MAINTENANCE_CRON:*/30 * * * * *}
+  lock-at-most: ${MAINTENANCE_LOCK_MAX:PT1M}
+  lock-at-least: ${MAINTENANCE_LOCK_MIN:PT25S}
+  instance-id: ${INSTANCE_ID:${random.uuid}}
