@@ -1,0 +1,43 @@
+@catalog = http://localhost:8080
+@reporting = http://localhost:8082
+
+### Токен адміністратора
+POST http://localhost:8081/realms/autoservice/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+client_id=autoservice-api&grant_type=password&username=manager&password=manager123
+
+> {% client.global.set("adminToken", response.body.access_token); %}
+
+### Перше створення: 201
+POST {{catalog}}/api/services
+Authorization: Bearer {{adminToken}}
+Idempotency-Key: lab10-oil-change-1
+Content-Type: application/json
+
+{"name":"Заміна масла","description":"Заміна моторної оливи","price":500,"durationMinutes":45}
+
+> {% client.global.set("serviceId", response.body.id); %}
+
+### Повтор: ті самі id, Location і тіло, без другої послуги
+POST {{catalog}}/api/services
+Authorization: Bearer {{adminToken}}
+Idempotency-Key: lab10-oil-change-1
+Content-Type: application/json
+
+{"name":"Заміна масла","description":"Заміна моторної оливи","price":500,"durationMinutes":45}
+
+### Три дії через декоратор
+GET {{reporting}}/api/estimates/{{serviceId}}?quantity=2
+
+###
+GET {{reporting}}/api/planning/{{serviceId}}
+
+###
+GET {{reporting}}/api/cards/{{serviceId}}
+
+### 404: без повторів і без впливу на Circuit Breaker
+GET {{reporting}}/api/cards/9223372036854775807
+
+### При зупиненому каталозі: 503, повтори в логах; після відкриття — окрема причина 503
+GET {{reporting}}/api/cards/{{serviceId}}
