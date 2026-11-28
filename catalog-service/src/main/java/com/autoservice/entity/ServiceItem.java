@@ -11,7 +11,20 @@ import java.math.BigDecimal;
 
 @Entity
 @Table(name = "service_items")
-public class ServiceItem {
+@org.hibernate.envers.Audited
+public class ServiceItem extends com.autoservice.audit.AuditableEntity {
+    @Column(nullable = false, unique = true, length = 64)
+    private String code = java.util.UUID.randomUUID().toString();
+
+    @org.hibernate.envers.NotAudited
+    @Column(length = 200)
+    private String importSource;
+
+    public String getCode() { return code; }
+    public void setCode(String code) { this.code = code; }
+    public String getImportSource() { return importSource; }
+    public void setImportSource(String importSource) { this.importSource = importSource; }
+
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

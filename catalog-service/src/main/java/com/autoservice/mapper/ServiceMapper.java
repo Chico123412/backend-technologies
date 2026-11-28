@@ -9,9 +9,13 @@ import org.mapstruct.*;
 public interface ServiceMapper {
     ServiceResponse toResponse(ServiceItem item);
 
+    @Mapping(target = "code", ignore = true)
+    @Mapping(target = "importSource", ignore = true)
     @Mapping(target = "id", ignore = true)
     ServiceItem toEntity(ServiceRequest request);
 
+    @Mapping(target = "code", ignore = true)
+    @Mapping(target = "importSource", ignore = true)
     @Mapping(target = "id", ignore = true)
     void update(ServiceRequest request, @MappingTarget ServiceItem item);
 }

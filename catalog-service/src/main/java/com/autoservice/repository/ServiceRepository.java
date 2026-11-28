@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Query;
 import java.math.BigDecimal;
 
 public interface ServiceRepository extends JpaRepository<ServiceItem, Long> {
+    java.util.Optional<ServiceItem> findByCode(String code);
     @Query("select max(s.price) from ServiceItem s")
     BigDecimal findMaxPrice();
 
