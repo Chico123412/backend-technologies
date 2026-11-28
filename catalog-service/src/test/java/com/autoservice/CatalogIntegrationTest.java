@@ -547,4 +547,28 @@ class CatalogIntegrationTest {
         }
         throw new AssertionError("Імпорт не завершився: " + id);
     }
+
+    @Test
+    void reportEndpointsEnforceRolesAndDocumentOwnership() throws Exception {
+        var item = new com.autoservice.entity.ServiceItem();
+        item.setName("Українська послуга"); item.setDescription("Перевірка");
+        item.setPrice(new BigDecimal("100.00")); item.setDurationMinutes(30); item = repository.saveAndFlush(item);
+        String selection = "{\"serviceIds\":[" + item.getId() + "]}";
+        var owner = jwt().jwt(j -> j.subject("pdf-owner")).authorities(new SimpleGrantedAuthority("ROLE_USER"));
+        var first = mvc.perform(post("/api/documents").with(owner).header("Idempotency-Key", java.util.UUID.randomUUID().toString())
+                .contentType("application/json").content(selection)).andExpect(status().isOk())
+                .andExpect(content().contentType("application/pdf")).andReturn().getResponse();
+        String documentId = first.getHeader("X-Document-Id");
+        mvc.perform(get("/api/documents/" + documentId).with(owner)).andExpect(status().isOk())
+                .andExpect(content().bytes(first.getContentAsByteArray()));
+        mvc.perform(get("/api/documents/" + documentId).with(jwt().jwt(j -> j.subject("stranger"))))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/admin/reports/catalog.pdf").with(owner)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/admin/reports/catalog.csv").with(owner)).andExpect(status().isForbidden());
+        mvc.perform(get("/api/admin/reports/catalog.pdf").with(jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isOk()).andExpect(content().contentType("application/pdf"));
+        var csv = mvc.perform(get("/api/admin/reports/catalog.csv").with(jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(request().asyncStarted()).andReturn();
+        mvc.perform(asyncDispatch(csv)).andExpect(status().isOk()).andExpect(content().string(containsString("Українська послуга")));
+    }
 }
