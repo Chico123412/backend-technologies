@@ -1,0 +1,56 @@
+@catalog = http://localhost:8080
+
+### Токен клієнта
+POST http://localhost:8081/realms/autoservice/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+client_id=autoservice-api&grant_type=password&username=client&password=client123
+
+> {% client.global.set("clientToken", response.body.access_token); %}
+
+### Список послуг, id для розрахунку
+GET {{catalog}}/api/services
+Authorization: Bearer {{clientToken}}
+
+> {% if (response.body.length > 0) client.global.set("serviceId", response.body[0].id); %}
+
+### PDF-розрахунок
+POST {{catalog}}/api/reports/quote.pdf
+Authorization: Bearer {{clientToken}}
+Content-Type: application/json
+
+{"serviceIds":[{{serviceId}}]}
+
+### Збережений PDF: однаковий ключ повертає попередній файл
+POST {{catalog}}/api/documents
+Authorization: Bearer {{clientToken}}
+Idempotency-Key: lab12-confirmation-1
+Content-Type: application/json
+
+{"serviceIds":[{{serviceId}}]}
+
+> {% client.global.set("documentId", response.headers.valueOf("X-Document-Id")); %}
+
+### Цей запит працює і після перезапуску каталогу з тією самою БД
+GET {{catalog}}/api/documents/{{documentId}}
+Authorization: Bearer {{clientToken}}
+
+### Токен адміністратора
+POST http://localhost:8081/realms/autoservice/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+client_id=autoservice-api&grant_type=password&username=manager&password=manager123
+
+> {% client.global.set("adminToken", response.body.access_token); %}
+
+### PDF-каталог, обмежений лімітом
+GET {{catalog}}/api/admin/reports/catalog.pdf
+Authorization: Bearer {{adminToken}}
+
+### CSV-каталог сторінками
+GET {{catalog}}/api/admin/reports/catalog.csv
+Authorization: Bearer {{adminToken}}
+
+### ADMIN може отримати документ клієнта
+GET {{catalog}}/api/documents/{{documentId}}
+Authorization: Bearer {{adminToken}}

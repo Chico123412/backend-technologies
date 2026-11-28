@@ -1,75 +1,59 @@
-# Лабораторна №11 — Auditing
+# Лабораторна №12 — Reporting
 
-До каталогу додано аудит трьох сутностей, історію змін та CSV-імпорт послуг через Spring Batch. Додатково реалізовано історію на рівні PostgreSQL через тригер.
+Додано PDF-розрахунок послуг, адміністративний каталог у PDF і CSV та збережене PDF-підтвердження вибраних послуг. Клієнт може читати власні збережені документи, ADMIN — документи будь-якого користувача.
 
-## Аудит та історія
+## Реалізація
 
-| Файли в `catalog-service/src/main/java/com/autoservice/` | Призначення |
+Код знаходиться в `catalog-service/src/main/java/com/autoservice/report/`.
+
+| Файл | Призначення |
 | --- | --- |
-| `audit/AuditableEntity.java`, `config/AuditingConfig.java` | Spring Data JPA заповнює `createdAt`, `createdBy`, `updatedAt`, `updatedBy`. |
-| `audit/CurrentAuditor.java` | Автор із SecurityContext: `preferred_username` для JWT/OIDC або ім’я автентифікованого користувача. Без користувача, для anonymous та неавтентифікованого контексту використовується `system`. |
-| `entity/ServiceItem.java`, `Workshop.java`, `Mechanic.java` | Три сутності з audit fields та `@Audited`. Майстерні й механіки мають невеликі адміністративні довідники. |
-| `audit/AuditRevision.java`, `AuditRevisionListener.java` | Номер ревізії, час та автор транзакції. |
-| `audit/EntityHistory.java`, `controller/HistoryController.java` | Версії ADD, MOD, DEL із даними сутності; доступ лише ADMIN. |
-| `controller/AuditDirectoryController.java` | Створення та зміна майстерень і механіків, доступ лише ADMIN. |
+| `PdfReports.java` | FreeMarker → XHTML → openhtmltopdf. Шрифти перевіряються при старті; PDF повністю формується до HTTP-відповіді. |
+| `PrintDocument.java`, `DocumentModels.java` | Окремий DTO для друку. Дата в налаштованій зоні, ціни, знижка та суми обчислюються й форматуються в Java. Entity у шаблон не передається. |
+| `DocumentService.java` | Підбір послуг, ліміт PDF-каталогу, створення та читання збереженого документа, перевірка власника або ADMIN. |
+| `ReportController.java` | HTTP-відповіді PDF, ідемпотентне підтвердження та потоковий CSV. |
+| `ReportErrors.java` | Помилка шаблону чи рендерера дає JSON з HTTP 500, без PDF-вкладення. |
+| `ReportSettings.java` | Ліміти, зона й шляхи шрифтів із YAML. |
 
-Історія читається через `GET /api/admin/history/{type}/{id}`, де `type`: `services`, `workshops` або `mechanics`. Кожна версія містить `revision`, `time`, `author`, `operation`, `data`. Для видалення Envers зберігає останній стан. Невідомий тип дає 400, відсутня історія — порожній список.
+Версії перевірено на Maven Central 28.11.2026: **FreeMarker 2.3.35**, **openhtmltopdf 1.2.0** під groupId `io.github.openhtmltopdf`. Джерела: [FreeMarker metadata](https://repo.maven.apache.org/maven2/org/freemarker/freemarker/maven-metadata.xml), [openhtmltopdf metadata](https://repo.maven.apache.org/maven2/io/github/openhtmltopdf/openhtmltopdf-pdfbox/maven-metadata.xml).
 
-`ServiceItem.importSource` виключене через `@NotAudited`: ім’я завантаженого файлу є технічною інформацією, а не зміною послуги. Зміна лише цього поля оновлює audit fields, але не створює нової ревізії. Самі audit fields також не дублюються в таблицях Envers; автор і час кожної версії зберігаються в `audit_revisions`.
+`src/main/resources/reports/document.ftlh` містить шапку, таблицю послуг та підсумки. Стилі підключаються через `<#include "_style.ftlh">`. `.ftlh` екранує текст із назв і описів. Зовнішні ресурси для рендерера заборонені. Нормальне та жирне накреслення DejaVu Sans вбудовуються в PDF; шрифти та їхня ліцензія знаходяться в `reports/fonts/`.
 
-Для старих рядків міграція задає автора `migration`, час виконання міграції та код `legacy-{id}`. Попередня історія не відновлюється заднім числом. Нові послуги з REST отримують унікальний код автоматично; CSV задає сталий код для пошуку й оновлення.
+Таблиця має повторюваний `thead`, рядки не розриваються між сторінками. У нижньому колонтитулі — «Сторінка N з M». Знижка 5% застосовується до клієнтського документа з двома чи більше позиціями; до каталогу знижка не застосовується. Розрахунок є попереднім, збережений документ підтверджує вибір послуг і не позначається як оплачений рахунок.
 
-Довідники: `POST /api/admin/directory/workshops` з полями `name`, `address`; `POST /api/admin/directory/mechanics` з полями `name`, `specialty`. Оновлення — `PUT` на ті самі шляхи з `/{id}`. У відповіді доступні audit fields.
+## Endpoints
 
-## CSV-імпорт
+| Метод і шлях | Доступ і результат |
+| --- | --- |
+| `POST /api/reports/quote.pdf` | Автентифікований користувач; поточний розрахунок за `serviceIds`. |
+| `GET /api/admin/reports/catalog.pdf` | ADMIN; PDF-каталог. При перевищенні ліміту — 413 з поясненням і пропозицією CSV. |
+| `GET /api/admin/reports/catalog.csv` | ADMIN; CSV сторінками з БД, без PDF-ліміту. |
+| `POST /api/documents` | Автентифікований користувач; збережене PDF-підтвердження за `serviceIds`, обов’язковий `Idempotency-Key`. У заголовку відповіді — `X-Document-Id`. |
+| `GET /api/documents/{id}` | Власник або ADMIN; збережені байти PDF. Чужий документ — 403, відсутній — 404. |
 
-`config/CatalogImportConfig.java` визначає job, step та окремий обмежений executor. Job не запускається автоматично зі стартом застосунку.
+Для двох POST тіло має вигляд `{"serviceIds":[1,2]}`: від 1 до 10 додатних id. Одна послуга може бути вибрана кілька разів як кілька позицій.
 
-- `FlatFileItemReader` читає UTF-8 CSV по рядках, перевіряє заголовок і зберігає номер рядка.
-- `CatalogRowProcessor` перевіряє код, числа та наявні правила `ServiceRequest`. Нову послугу створює, наявну знаходить за кодом і змінює, незмінену відфільтровує через `null`.
-- `CatalogImportWriter` зберігає послуги через JPA, щоб працювали audit fields та Envers, і записує події outbox. Повтор коду всередині chunk не створює другу послугу.
-- `ImportSkipLog` логує номер і причину кожного пропущеного рядка. Пропускаються помилки структури CSV та бізнес-валідації. Перевищення ліміту або неочікувана помилка БД завершує job зі статусом FAILED. Попередні підтверджені chunks залишаються в БД.
-- `ImportIdentity` встановлює автора `batch:serviceImport` на робочому потоці й очищає контекст після job. Людина, яка запустила імпорт, окремо зберігається в параметрі `requestedBy`.
+CSV читається за зростанням id порціями через keyset pagination. Поля з комами й лапками екрануються; текст, який починається з формули таблиці, отримує початковий апостроф. UTF-8 BOM допомагає Excel відкрити український текст. CSV відображає дані під час читання; це не зафіксований snapshot усього каталогу.
 
-Формат CSV та приклад знаходяться в `requests/lab11-services.csv`:
+## Збережений документ
 
-```csv
-code,name,description,price,durationMinutes
-oil-change,Заміна масла,Заміна моторної оливи,500.00,45
-```
+Міграція `011-saved-documents.yaml` створює `saved_documents`. У БД зберігаються PDF-байти, id документа, власник, ключ запиту, набір послуг і час створення. Користувач визначається за стабільним ідентифікатором із SecurityContext, для JWT це subject.
 
-Код складається з латинських літер, цифр, `_` та `-`, довжина до 64 символів. Ціна додатна, до двох знаків після крапки; тривалість — 1–1440 хвилин. Для тривалості понад 60 хвилин опис обов’язковий. Текст із комою береться в подвійні лапки. Заголовок має точно відповідати прикладу.
+Пара `(owner_id, request_key)` унікальна. Створення та рендеринг виконуються в одній транзакції з блокуванням рядка. Однаковий ключ того самого користувача повертає попередній документ; інший набір послуг із цим ключем дає 409. Однакові ключі різних користувачів незалежні. При помилці рендерингу транзакція відкочується, неповний документ не зберігається.
 
-### REST
+Ціни, дата та вигляд фіксуються в готовому PDF під час першого створення. Читання і повторний POST не звертаються до каталогу чи рендерера. Зміни цін, шаблону або перезапуск застосунку не змінюють виданого документа. Для збереження після перезапуску використовується та сама PostgreSQL з наявним Docker volume.
 
-`POST /api/admin/imports` приймає multipart-поле `file` і повертає **202** з `executionId`. Обробка продовжується на окремому потоці. `GET /api/admin/imports/{executionId}` повертає `status`, `exitCode`, `read`, `write`, `filter`, `skip`. Обидва endpoints доступні лише ADMIN, невідомий id дає 404.
+## Налаштування
 
-SHA-256 вмісту визначає файл незалежно від його назви. Повтор без дозволу повертає **409**, зокрема після невдалого або примусового попереднього запуску. `POST /api/admin/imports?rerun=true` створює новий JobInstance. Він читає файл з початку; уже застосовані незмінені записи фільтруються. Звичайний restart для цього job вимкнений, свідомий повтор завжди задається через `rerun=true`.
+`catalog.reports` у `application.yml`:
 
-`ImportFiles` відхиляє шляхи, `..`, зворотні слеші, двокрапки, керівні символи, порожні файли й розширення, відмінне від `.csv`. Оригінальна назва не використовується як шлях: файл зберігається з випадковим ім’ям у налаштованій папці. Неприйняті повторні завантаження видаляються. Прийняті файли залишаються для перевірки; папка `data/imports/` виключена з Git.
+| Змінна | Типове значення |
+| --- | --- |
+| `CATALOG_PDF_MAX_ROWS` | 500 |
+| `CATALOG_CSV_PAGE_SIZE` | 200 |
+| `CATALOG_REPORT_ZONE` | Europe/Kyiv |
 
-| Параметр у `application.yml` | Змінна середовища | Типове значення |
-| --- | --- | --- |
-| `catalog.import.directory` | `CATALOG_IMPORT_DIRECTORY` | `./data/imports` у робочій папці застосунку |
-| `catalog.import.chunk-size` | `CATALOG_IMPORT_CHUNK_SIZE` | 100 |
-| `catalog.import.skip-limit` | `CATALOG_IMPORT_SKIP_LIMIT` | 20 |
-| `catalog.import.queue-capacity` | `CATALOG_IMPORT_QUEUE_CAPACITY` | 4 |
-
-Один job виконується за раз у потоці `catalog-import-`. Максимальний файл — 50 MB, multipart-запит — 51 MB. CSV читається порціями, а не повністю в пам’ять.
-
-## Міграції та додатковий пункт
-
-`008-auditing.yaml` створює довідники, audit fields, `audit_revisions` та три таблиці `*_aud`. `009-spring-batch.yaml` створює `BATCH_*` і послідовності. SQL-схеми взято з Spring Batch 5.2.6, для PostgreSQL та H2 окремо.
-
-`spring.jpa.hibernate.ddl-auto=validate`, `spring.batch.jdbc.initialize-schema=never`. Схему створює тільки Liquibase.
-
-`010-database-history.yaml` застосовується лише для PostgreSQL: функція `record_service_item_change()` та тригер записують INSERT, UPDATE, DELETE в `service_item_db_history`. Зберігаються старий і новий рядок у JSONB, час та користувач БД. Цей користувач — обліковий запис PostgreSQL, а не JWT-користувач; автора дії застосунку фіксує Envers. Тригер працює й для прямих SQL-змін, які JPA auditing та Envers не бачать.
-
-```sql
-SELECT created_at, created_by, updated_at, updated_by FROM service_items;
-SELECT service_id, operation, changed_at, database_user, old_data, new_data
-FROM service_item_db_history ORDER BY id;
-```
+Шляхи `font` і `bold-font` задаються в YAML. Недоступний шрифт зупиняє старт. PDF-каталог завантажує не більше `max-rows + 1` рядків і відхиляє завеликий звіт до рендерингу. CSV не збирає весь список у пам’яті. PDF-відповіді мають `application/pdf`, ім’я вкладення та `Cache-Control: no-store`.
 
 ## Перевірка
 
@@ -77,18 +61,12 @@ FROM service_item_db_history ORDER BY id;
 ./mvnw clean install -Pintegration-tests
 ```
 
-Тести перевіряють автора зі SecurityContext і сценарій без користувача, історію трьох сутностей, видалення, `@NotAudited`, обмеження ADMIN, створення/оновлення/фільтр CSV, skip і його ліміт, збереження попереднього chunk, статус, повтор файлу, `rerun`, однакові коди та path traversal. У тестовому профілі chunk size і skip limit дорівнюють 2. Збережено перевірку unit-покриття з попередніх робіт.
+`PdfReportsTest` читає створені PDF через PDFBox: перевіряє українські слова, вбудовані шрифти, екранування, суми, повтор заголовків і нумерацію кожної сторінки. Також перевіряються відсутній шрифт, помилка FreeMarker та некоректний XHTML.
 
-`PostgresAuditingIntegrationTest` додатково перевіряє тригер на прямому SQL та сумісність із Envers. Для окремої порожньої тестової PostgreSQL цей тест і звичайні інтеграційні перевірки запускаються так:
+`DocumentsTest` перевіряє ідемпотентність, власника/ADMIN, різні ключі, ліміт, відкат після помилки. Для перевірки перезапуску документ спочатку зберігається в файловій H2, а новий окремий Java-процес через `DocumentRestartProbe` читає його та повторює запит. Рендерер у новому процесі налаштований на помилку при будь-якому виклику; байти мають повністю збігатися. Використовуються продукційні `DocumentService` та JDBC-збереження.
 
-```bash
-RUN_POSTGRES_TESTS=true ./mvnw -pl catalog-service -am verify -Pintegration-tests \
-  -Dspring.datasource.url=jdbc:postgresql://localhost:55432/autoservice_test \
-  -Dspring.datasource.username=autoservice \
-  -Dspring.datasource.password=autoservice_dev \
-  -Dspring.datasource.driver-class-name=org.postgresql.Driver
-```
+`ReportControllerTest` перевіряє тип відповіді, id та відсутність PDF-файлу при помилці. `CatalogIntegrationTest` перевіряє HTTP-доступ, власника, ADMIN і CSV через справжню БД та Spring Security. Збережені перевірки попередніх робіт, включно з unit-покриттям.
 
-Тестова база має існувати до запуску. Інтеграційні тести очищають її дані, тому для них використовується окрема БД. Без `RUN_POSTGRES_TESTS=true` два PostgreSQL-тести пропускаються; дві наявні перевірки RabbitMQ також потребують окремого запуску з брокером.
+Для ручної перевірки після першого `POST /api/documents` id береться із `X-Document-Id`. Після зупинки й повторного запуску каталогу `GET /api/documents/{id}` повертає попередній файл. Два завантажені PDF можна порівняти командою `shasum -a 256 first.pdf second.pdf`: хеші збігаються.
 
-HTTP-приклади для токена, довідників, history, завантаження CSV та статусу знаходяться в `requests/lab11.http`.
+HTTP-приклади — `requests/lab12.http`. Чотири перевірки PostgreSQL/RabbitMQ з попередніх робіт за звичайного запуску без відповідних змінних середовища пропускаються.
