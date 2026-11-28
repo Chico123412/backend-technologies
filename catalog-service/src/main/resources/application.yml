@@ -69,3 +69,9 @@ catalog:
     chunk-size: ${CATALOG_IMPORT_CHUNK_SIZE:100}
     skip-limit: ${CATALOG_IMPORT_SKIP_LIMIT:20}
     queue-capacity: ${CATALOG_IMPORT_QUEUE_CAPACITY:4}
+  reports:
+    max-rows: ${CATALOG_PDF_MAX_ROWS:500}
+    csv-page-size: ${CATALOG_CSV_PAGE_SIZE:200}
+    zone: ${CATALOG_REPORT_ZONE:Europe/Kyiv}
+    font: /reports/fonts/DejaVuSans.ttf
+    bold-font: /reports/fonts/DejaVuSans-Bold.ttf
