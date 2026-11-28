@@ -1,0 +1,16 @@
+databaseChangeLog:
+  - changeSet:
+      id: 011-saved-documents
+      author: autoservice
+      changes:
+        - sql:
+            sql: |
+              CREATE TABLE saved_documents (
+                id VARCHAR(36) PRIMARY KEY,
+                owner_id VARCHAR(255) NOT NULL,
+                request_key VARCHAR(200) NOT NULL,
+                request_data TEXT NOT NULL,
+                pdf BYTEA,
+                created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(owner_id, request_key)
+              );

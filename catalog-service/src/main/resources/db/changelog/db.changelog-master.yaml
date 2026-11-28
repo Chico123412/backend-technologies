@@ -17,3 +17,6 @@ databaseChangeLog:
   - include:
       file: changes/010-database-history.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changes/011-saved-documents.yaml
+      relativeToChangelogFile: true
