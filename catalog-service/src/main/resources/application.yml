@@ -1,4 +1,13 @@
 spring:
+  batch:
+    job:
+      enabled: false
+    jdbc:
+      initialize-schema: never
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 51MB
   application:
     name: catalog-service
   rabbitmq:
@@ -54,3 +63,9 @@ catalog:
   grpc:
     enabled: ${CATALOG_GRPC_ENABLED:false}
     port: ${CATALOG_GRPC_PORT:9090}
+
+  import:
+    directory: ${CATALOG_IMPORT_DIRECTORY:./data/imports}
+    chunk-size: ${CATALOG_IMPORT_CHUNK_SIZE:100}
+    skip-limit: ${CATALOG_IMPORT_SKIP_LIMIT:20}
+    queue-capacity: ${CATALOG_IMPORT_QUEUE_CAPACITY:4}

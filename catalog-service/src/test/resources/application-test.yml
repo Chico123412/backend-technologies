@@ -14,3 +14,6 @@ spring:
 catalog:
   events:
     relay-enabled: false
+  import:
+    chunk-size: 2
+    skip-limit: 2
