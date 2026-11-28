@@ -1,84 +1,94 @@
-# Лабораторна №10 — Resilience
+# Лабораторна №11 — Auditing
 
-До викликів каталогу додано Retry та Circuit Breaker. Створення послуги підтримує ключ ідемпотентності. Фонову перевірку журналу подій захищено спільним блокуванням у БД.
+До каталогу додано аудит трьох сутностей, історію змін та CSV-імпорт послуг через Spring Batch. Додатково реалізовано історію на рівні PostgreSQL через тригер.
 
-## Що реалізовано
+## Аудит та історія
 
-| Частина | Файли та зміни |
+| Файли в `catalog-service/src/main/java/com/autoservice/` | Призначення |
 | --- | --- |
-| Стійкість викликів | `reporting-service/.../catalog/ResilientCatalogLookup.java` реалізує три порти з попередньої роботи й огортає вибраний HTTP або gRPC клієнт. Контролер бізнес-дій не змінено. |
-| Повторні спроби | `TemporaryCatalogFailure` дозволяє повтор лише для тимчасових помилок. HTTP: проблеми з’єднання, 408, 429, 502–504. gRPC: UNAVAILABLE, DEADLINE_EXCEEDED, RESOURCE_EXHAUSTED. Решта помилок не повторюються. |
-| Circuit Breaker | Спільний для трьох дій. 404 не враховується як збій. У розімкненому стані запити не доходять до клієнта; після паузи виконуються пробні виклики. |
-| Відхилення виклику | Fallback створює окремий `CatalogCircuitOpen`. `CatalogLookupErrors` повертає 503 з поясненням призупинення викликів. Звичайна недоступність залишається `CatalogUnavailable`. |
-| Логи | `config/CatalogResilienceLogs.java` записує кожну повторну спробу та зміну стану Circuit Breaker. |
-| Ідемпотентність | `catalog-service/.../idempotency/`: аспект для `POST /api/services`, транзакційне збереження відповіді в `creation_requests`. Ключ складається з JWT subject користувача та заголовка `Idempotency-Key`. |
-| Планове завдання | `reporting-service/.../service/CatalogEventAudit.java` кожні 30 секунд записує кількість отриманих подій у `catalog_audit_runs`. `ScheduledLockConfig` використовує JDBC ShedLock і час БД. |
-| Міграції | `006-creation-requests.yaml` у каталозі; `007-scheduled-lock.yaml` у сервісі звітів. |
+| `audit/AuditableEntity.java`, `config/AuditingConfig.java` | Spring Data JPA заповнює `createdAt`, `createdBy`, `updatedAt`, `updatedBy`. |
+| `audit/CurrentAuditor.java` | Автор із SecurityContext: `preferred_username` для JWT/OIDC або ім’я автентифікованого користувача. Без користувача, для anonymous та неавтентифікованого контексту використовується `system`. |
+| `entity/ServiceItem.java`, `Workshop.java`, `Mechanic.java` | Три сутності з audit fields та `@Audited`. Майстерні й механіки мають невеликі адміністративні довідники. |
+| `audit/AuditRevision.java`, `AuditRevisionListener.java` | Номер ревізії, час та автор транзакції. |
+| `audit/EntityHistory.java`, `controller/HistoryController.java` | Версії ADD, MOD, DEL із даними сутності; доступ лише ADMIN. |
+| `controller/AuditDirectoryController.java` | Створення та зміна майстерень і механіків, доступ лише ADMIN. |
 
-Java-шляхи в таблиці починаються з `src/main/java/com/autoservice/`.
+Історія читається через `GET /api/admin/history/{type}/{id}`, де `type`: `services`, `workshops` або `mechanics`. Кожна версія містить `revision`, `time`, `author`, `operation`, `data`. Для видалення Envers зберігає останній стан. Невідомий тип дає 400, відсутня історія — порожній список.
 
-## Поведінка POST
+`ServiceItem.importSource` виключене через `@NotAudited`: ім’я завантаженого файлу є технічною інформацією, а не зміною послуги. Зміна лише цього поля оновлює audit fields, але не створює нової ревізії. Самі audit fields також не дублюються в таблицях Envers; автор і час кожної версії зберігаються в `audit_revisions`.
 
-Перший запит з ключем створює послугу й зберігає статус 201, `Location` та тіло відповіді. Повторний запит того самого користувача повертає збережену відповідь. Однаковий ключ іншого користувача є окремим запитом. Доступ до створення та повторної відповіді має роль ADMIN.
+Для старих рядків міграція задає автора `migration`, час виконання міграції та код `legacy-{id}`. Попередня історія не відновлюється заднім числом. Нові послуги з REST отримують унікальний код автоматично; CSV задає сталий код для пошуку й оновлення.
 
-Запис ключа, створення послуги й подія outbox належать одній транзакції. Паралельні запити з однаковим ключем блокуються на рядку БД. Виняток або відповідь 5xx відкочує транзакцію, тому повтор залишається можливим. Без заголовка зберігається звичайна поведінка. Порожній ключ або ключ довший за 200 символів дає 400. При повторі використовується перша відповідь, навіть якщо тіло нового запиту відрізняється.
+Довідники: `POST /api/admin/directory/workshops` з полями `name`, `address`; `POST /api/admin/directory/mechanics` з полями `name`, `specialty`. Оновлення — `PUT` на ті самі шляхи з `/{id}`. У відповіді доступні audit fields.
 
-## Налаштування
+## CSV-імпорт
 
-Параметри містяться в `reporting-service/src/main/resources/application.yml` і можуть задаватися змінними середовища.
+`config/CatalogImportConfig.java` визначає job, step та окремий обмежений executor. Job не запускається автоматично зі стартом застосунку.
 
-| Змінна | Типове значення |
-| --- | --- |
-| `CATALOG_RETRY_ATTEMPTS` | 3 спроби разом із першою |
-| `CATALOG_RETRY_WAIT` | 200ms |
-| `CATALOG_CIRCUIT_WINDOW` | 10 викликів |
-| `CATALOG_CIRCUIT_MIN_CALLS` | 5 викликів |
-| `CATALOG_CIRCUIT_THRESHOLD` | 50% збоїв |
-| `CATALOG_CIRCUIT_WAIT` | 10s |
-| `CATALOG_CIRCUIT_PROBES` | 2 пробні виклики |
-| `MAINTENANCE_CRON` | `*/30 * * * * *` |
-| `MAINTENANCE_LOCK_MIN` | PT25S |
-| `MAINTENANCE_LOCK_MAX` | PT1M |
-| `INSTANCE_ID` | випадковий UUID інстансу |
+- `FlatFileItemReader` читає UTF-8 CSV по рядках, перевіряє заголовок і зберігає номер рядка.
+- `CatalogRowProcessor` перевіряє код, числа та наявні правила `ServiceRequest`. Нову послугу створює, наявну знаходить за кодом і змінює, незмінену відфільтровує через `null`.
+- `CatalogImportWriter` зберігає послуги через JPA, щоб працювали audit fields та Envers, і записує події outbox. Повтор коду всередині chunk не створює другу послугу.
+- `ImportSkipLog` логує номер і причину кожного пропущеного рядка. Пропускаються помилки структури CSV та бізнес-валідації. Перевищення ліміту або неочікувана помилка БД завершує job зі статусом FAILED. Попередні підтверджені chunks залишаються в БД.
+- `ImportIdentity` встановлює автора `batch:serviceImport` на робочому потоці й очищає контекст після job. Людина, яка запустила імпорт, окремо зберігається в параметрі `requestedBy`.
 
-Retry огортає Circuit Breaker: кожна спроба враховується окремо. Відхилені виклики не повторюються. Таймаути HTTP та deadline gRPC залишилися з лабораторної №9 (`CATALOG_CONNECT_TIMEOUT_MS`, `CATALOG_READ_TIMEOUT_MS`, `CATALOG_DEADLINE_MS`).
+Формат CSV та приклад знаходяться в `requests/lab11-services.csv`:
 
-`lock-at-most` обмежує час блокування після аварії процесу й має перевищувати максимальну тривалість завдання. `lock-at-least` не дозволяє двом інстансам послідовно виконати той самий короткий запуск. Інстанс, який не отримав блокування, пропускає виконання. Завдання має завершитися до `lock-at-most`; перевищення цього часу допускає паралельне виконання.
+```csv
+code,name,description,price,durationMinutes
+oil-change,Заміна масла,Заміна моторної оливи,500.00,45
+```
+
+Код складається з латинських літер, цифр, `_` та `-`, довжина до 64 символів. Ціна додатна, до двох знаків після крапки; тривалість — 1–1440 хвилин. Для тривалості понад 60 хвилин опис обов’язковий. Текст із комою береться в подвійні лапки. Заголовок має точно відповідати прикладу.
+
+### REST
+
+`POST /api/admin/imports` приймає multipart-поле `file` і повертає **202** з `executionId`. Обробка продовжується на окремому потоці. `GET /api/admin/imports/{executionId}` повертає `status`, `exitCode`, `read`, `write`, `filter`, `skip`. Обидва endpoints доступні лише ADMIN, невідомий id дає 404.
+
+SHA-256 вмісту визначає файл незалежно від його назви. Повтор без дозволу повертає **409**, зокрема після невдалого або примусового попереднього запуску. `POST /api/admin/imports?rerun=true` створює новий JobInstance. Він читає файл з початку; уже застосовані незмінені записи фільтруються. Звичайний restart для цього job вимкнений, свідомий повтор завжди задається через `rerun=true`.
+
+`ImportFiles` відхиляє шляхи, `..`, зворотні слеші, двокрапки, керівні символи, порожні файли й розширення, відмінне від `.csv`. Оригінальна назва не використовується як шлях: файл зберігається з випадковим ім’ям у налаштованій папці. Неприйняті повторні завантаження видаляються. Прийняті файли залишаються для перевірки; папка `data/imports/` виключена з Git.
+
+| Параметр у `application.yml` | Змінна середовища | Типове значення |
+| --- | --- | --- |
+| `catalog.import.directory` | `CATALOG_IMPORT_DIRECTORY` | `./data/imports` у робочій папці застосунку |
+| `catalog.import.chunk-size` | `CATALOG_IMPORT_CHUNK_SIZE` | 100 |
+| `catalog.import.skip-limit` | `CATALOG_IMPORT_SKIP_LIMIT` | 20 |
+| `catalog.import.queue-capacity` | `CATALOG_IMPORT_QUEUE_CAPACITY` | 4 |
+
+Один job виконується за раз у потоці `catalog-import-`. Максимальний файл — 50 MB, multipart-запит — 51 MB. CSV читається порціями, а не повністю в пам’ять.
+
+## Міграції та додатковий пункт
+
+`008-auditing.yaml` створює довідники, audit fields, `audit_revisions` та три таблиці `*_aud`. `009-spring-batch.yaml` створює `BATCH_*` і послідовності. SQL-схеми взято з Spring Batch 5.2.6, для PostgreSQL та H2 окремо.
+
+`spring.jpa.hibernate.ddl-auto=validate`, `spring.batch.jdbc.initialize-schema=never`. Схему створює тільки Liquibase.
+
+`010-database-history.yaml` застосовується лише для PostgreSQL: функція `record_service_item_change()` та тригер записують INSERT, UPDATE, DELETE в `service_item_db_history`. Зберігаються старий і новий рядок у JSONB, час та користувач БД. Цей користувач — обліковий запис PostgreSQL, а не JWT-користувач; автора дії застосунку фіксує Envers. Тригер працює й для прямих SQL-змін, які JPA auditing та Envers не бачать.
+
+```sql
+SELECT created_at, created_by, updated_at, updated_by FROM service_items;
+SELECT service_id, operation, changed_at, database_user, old_data, new_data
+FROM service_item_db_history ORDER BY id;
+```
 
 ## Перевірка
-
-Повна збірка з тестами та встановленням спільного контракту:
 
 ```bash
 ./mvnw clean install -Pintegration-tests
 ```
 
-`CatalogResilienceTest` перевіряє реальні Spring AOP-декоратори: повтори трьох дій, обмеження спроб, 404, постійні помилки, перехід OPEN → HALF_OPEN → CLOSED та 503 без виклику клієнта. Тести HTTP/gRPC з попередньої роботи перевіряють транспортні помилки й таймаути.
+Тести перевіряють автора зі SecurityContext і сценарій без користувача, історію трьох сутностей, видалення, `@NotAudited`, обмеження ADMIN, створення/оновлення/фільтр CSV, skip і його ліміт, збереження попереднього chunk, статус, повтор файлу, `rerun`, однакові коди та path traversal. У тестовому профілі chunk size і skip limit дорівнюють 2. Збережено перевірку unit-покриття з попередніх робіт.
 
-`CatalogIntegrationTest` перевіряє ідемпотентний POST через захищений HTTP-контролер. `CreationRequestsTest` перевіряє одночасні запити, відкат і повтор після помилки та 5xx.
-
-`TwoInstancesTest` запускає два окремі процеси `ReportingApplication` на різних HTTP-портах зі спільною H2 через TCP. Перевіряється відсутність подвійних запусків у журналі та продовження роботи другим інстансом після зупинки першого. Логи процесів знаходяться в `reporting-service/target/shedlock-node-a.log` і `shedlock-node-b.log`. Дві наявні перевірки RabbitMQ запускаються окремо зі справжнім брокером; без відповідної змінної середовища вони пропускаються.
-
-Приклад двох інстансів зі спільною PostgreSQL після запуску інфраструктури через `docker compose up -d --wait`:
+`PostgresAuditingIntegrationTest` додатково перевіряє тригер на прямому SQL та сумісність із Envers. Для окремої порожньої тестової PostgreSQL цей тест і звичайні інтеграційні перевірки запускаються так:
 
 ```bash
-INSTANCE_ID=node-a ./mvnw -pl reporting-service spring-boot:run \
-  -Dspring-boot.run.arguments="--server.port=8082 --spring.quartz.auto-startup=false"
+RUN_POSTGRES_TESTS=true ./mvnw -pl catalog-service -am verify -Pintegration-tests \
+  -Dspring.datasource.url=jdbc:postgresql://localhost:55432/autoservice_test \
+  -Dspring.datasource.username=autoservice \
+  -Dspring.datasource.password=autoservice_dev \
+  -Dspring.datasource.driver-class-name=org.postgresql.Driver
 ```
 
-В іншому терміналі:
+Тестова база має існувати до запуску. Інтеграційні тести очищають її дані, тому для них використовується окрема БД. Без `RUN_POSTGRES_TESTS=true` два PostgreSQL-тести пропускаються; дві наявні перевірки RabbitMQ також потребують окремого запуску з брокером.
 
-```bash
-INSTANCE_ID=node-b ./mvnw -pl reporting-service spring-boot:run \
-  -Dspring-boot.run.arguments="--server.port=8083 --spring.quartz.auto-startup=false"
-```
-
-У цьому прикладі старі Quartz-завдання вимкнені, працює новий метод `@Scheduled` з ShedLock. Журнал виконань і стан блокування:
-
-```bash
-docker compose exec postgres psql -U autoservice -d autoservice \
-  -c 'SELECT executed_at, instance_id, event_count FROM catalog_audit_runs ORDER BY id DESC LIMIT 10;' \
-  -c 'SELECT * FROM shedlock;'
-```
-
-Приклади POST і трьох бізнес-дій знаходяться в `requests/lab10.http`. Для HTTP каталог працює на 8080, звіти — на 8082. Для gRPC каталог запускається з `CATALOG_GRPC_ENABLED=true`, звіти — з `CATALOG_TRANSPORT=grpc`.
+HTTP-приклади для токена, довідників, history, завантаження CSV та статусу знаходяться в `requests/lab11.http`.

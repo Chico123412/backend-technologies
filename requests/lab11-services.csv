@@ -1,0 +1,4 @@
+code,name,description,price,durationMinutes
+oil-change,Заміна масла,Заміна моторної оливи,500.00,45
+wheel-check,Перевірка коліс,"Огляд, перевірка тиску",250.00,30
+bad-duration,Некоректний запис,,100.00,90

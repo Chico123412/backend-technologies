@@ -1,0 +1,94 @@
+@catalog = http://localhost:8080
+
+### Токен адміністратора
+POST http://localhost:8081/realms/autoservice/protocol/openid-connect/token
+Content-Type: application/x-www-form-urlencoded
+
+client_id=autoservice-api&grant_type=password&username=manager&password=manager123
+
+> {% client.global.set("adminToken", response.body.access_token); %}
+
+### Імпорт: 202, у прикладі один бізнес-некоректний рядок
+POST {{catalog}}/api/admin/imports
+Authorization: Bearer {{adminToken}}
+Content-Type: multipart/form-data; boundary=ImportBoundary
+
+--ImportBoundary
+Content-Disposition: form-data; name="file"; filename="lab11-services.csv"
+Content-Type: text/csv
+
+< ./lab11-services.csv
+--ImportBoundary--
+
+> {% client.global.set("executionId", response.body.executionId); %}
+
+### Статус, лічильники read/write/filter/skip
+GET {{catalog}}/api/admin/imports/{{executionId}}
+Authorization: Bearer {{adminToken}}
+
+### Повтор того самого вмісту: 409
+POST {{catalog}}/api/admin/imports
+Authorization: Bearer {{adminToken}}
+Content-Type: multipart/form-data; boundary=ImportBoundary
+
+--ImportBoundary
+Content-Disposition: form-data; name="file"; filename="renamed.csv"
+Content-Type: text/csv
+
+< ./lab11-services.csv
+--ImportBoundary--
+
+### Свідомий повтор: 202; незмінені послуги фільтруються
+POST {{catalog}}/api/admin/imports?rerun=true
+Authorization: Bearer {{adminToken}}
+Content-Type: multipart/form-data; boundary=ImportBoundary
+
+--ImportBoundary
+Content-Disposition: form-data; name="file"; filename="lab11-services.csv"
+Content-Type: text/csv
+
+< ./lab11-services.csv
+--ImportBoundary--
+
+### Майстерня: audit fields у відповіді
+POST {{catalog}}/api/admin/directory/workshops
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{"name":"Центральна майстерня","address":"вул. Головна, 10"}
+
+> {% client.global.set("workshopId", response.body.id); %}
+
+### Зміна майстерні
+PUT {{catalog}}/api/admin/directory/workshops/{{workshopId}}
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{"name":"Центральна майстерня","address":"вул. Головна, 12"}
+
+### Історія майстерні
+GET {{catalog}}/api/admin/history/workshops/{{workshopId}}
+Authorization: Bearer {{adminToken}}
+
+### Механік
+POST {{catalog}}/api/admin/directory/mechanics
+Authorization: Bearer {{adminToken}}
+Content-Type: application/json
+
+{"name":"Іван Петренко","specialty":"Діагностика"}
+
+> {% client.global.set("mechanicId", response.body.id); %}
+
+### Історія механіка
+GET {{catalog}}/api/admin/history/mechanics/{{mechanicId}}
+Authorization: Bearer {{adminToken}}
+
+### Послуги: id для history
+GET {{catalog}}/api/services
+Authorization: Bearer {{adminToken}}
+
+> {% if (response.body.length > 0) client.global.set("serviceId", response.body[0].id); %}
+
+### Історія послуги; автор імпорту — batch:serviceImport
+GET {{catalog}}/api/admin/history/services/{{serviceId}}
+Authorization: Bearer {{adminToken}}
