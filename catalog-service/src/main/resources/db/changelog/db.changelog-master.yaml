@@ -14,3 +14,6 @@ databaseChangeLog:
   - include:
       file: changes/009-spring-batch.yaml
       relativeToChangelogFile: true
+  - include:
+      file: changes/010-database-history.yaml
+      relativeToChangelogFile: true
